@@ -50,6 +50,8 @@
   .card{background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:6px; position:relative; overflow:hidden;}
   .card h2{position:absolute; top:5px; left:8px; margin:0; font-size:9px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim); pointer-events:none;}
   #tiltCard{flex:0 0 104px;}
+  #spaceCard{flex:0 0 50px;}
+  #spaceCv{width:100%; height:96px; display:block;}
   #shakeCard{flex:1 1 auto; min-width:0; display:flex; flex-direction:column;}
   #tiltCv{width:100%; height:96px; display:block;}
   #scopeCv{width:100%; flex:1 1 auto; min-height:64px; display:block;}
@@ -110,18 +112,19 @@
     <span class="pill"><i class="dot" id="dOut"></i><span id="tOut">audio</span></span>
     <span class="grow"></span>
     <button class="ghost" id="btnFull" title="fullscreen">⛶</button>
-    <button class="danger" id="btnPanic" title="all notes off">panic</button>
+    <button class="ghost" id="btnPanic" title="all notes off">◼</button>
     <button class="ghost" id="btnCfg" title="settings">⚙</button>
   </div>
 
   <div id="meters">
     <div class="card" id="tiltCard"><h2>gyro</h2><canvas id="tiltCv"></canvas></div>
+    <div class="card" id="spaceCard"><h2>spc</h2><canvas id="spaceCv"></canvas></div>
     <div class="card" id="shakeCard"><h2>accel / shake</h2>
       <canvas id="scopeCv"></canvas>
       <div id="nums">
-        <span>α<b id="nA">–</b></span>
         <span>β<b id="nB">–</b></span>
         <span>γ<b id="nG">–</b></span>
+        <span>up<b id="nUp">–</b></span>
         <span>|a|<b id="nMag">–</b></span>
         <span>ω<b id="nRot">–</b></span>
         <span>hits<b id="nHits">0</b></span>
@@ -179,14 +182,28 @@
         <div class="row"><label>slide retrig</label><input type="checkbox" id="cSlide"><span class="hint" style="margin:0">drag across pads to retrigger</span></div>
       </fieldset>
 
+      <fieldset><legend>space pad (tilt)</legend>
+        <div class="row"><label>enabled</label><input type="checkbox" id="cSpaceOn"></div>
+        <div class="row"><label>level</label><input type="range" id="cSpaceLevel" min="0" max="1" step="0.01"><span class="val" id="vSpaceLevel"></span></div>
+        <div class="row"><label>response</label><input type="range" id="cSpaceCurve" min="0.5" max="3.5" step="0.1"><span class="val" id="vSpaceCurve"></span></div>
+        <div class="row"><label>octave</label><input type="range" id="cSpaceOct" min="-3" max="1" step="1"><span class="val" id="vSpaceOct"></span></div>
+        <div class="row"><label>midi ch</label><input type="number" id="cChSpace" min="1" max="16"></div>
+        <p class="hint">A drone in the pad's key that follows how upright the phone is: standing on
+        edge = loud and bright, flat in your palm = silent, so the pads and shaker take over.
+        Higher <b>response</b> keeps it quiet until you are properly vertical.
+        Sent out as held notes + CC11 on its own channel. On a desktop, ↑ / ↓ fake the tilt.</p>
+      </fieldset>
+
       <fieldset><legend>shaker</legend>
         <div class="row"><label>enabled</label><input type="checkbox" id="cShake"></div>
         <div class="row"><label>threshold</label><input type="range" id="cThresh" min="0.6" max="12" step="0.1"><span class="val" id="vThresh"></span></div>
+        <div class="row"><label></label><button id="btnCal">calibrate</button><span class="hint" style="margin:0">hold the phone as you normally would for 2.5&nbsp;s</span></div>
         <div class="row"><label>min gap ms</label><input type="range" id="cRefrac" min="30" max="250" step="5"><span class="val" id="vRefrac"></span></div>
         <div class="row"><label>gain</label><input type="range" id="cShakeGain" min="0" max="1.5" step="0.01"><span class="val" id="vShakeGain"></span></div>
         <div class="row"><label>gyro assist</label><input type="range" id="cGyroAssist" min="0" max="0.03" step="0.001"><span class="val" id="vGyroAssist"></span></div>
         <p class="hint">Roll left / flat / right selects cabasa&nbsp;(69) · shaker&nbsp;(82) · maracas&nbsp;(70) on MIDI channel 10.
-        Space bar fakes a shake for desktop testing.</p>
+        Space bar fakes a shake for desktop testing. Detection needs a genuine translation of the
+        phone, not just a rotation, so tilting for the space pad will not trigger it.</p>
       </fieldset>
 
       <fieldset><legend>midi out</legend>
@@ -278,17 +295,24 @@ const INSTRUMENTS = [
   [46,'Harp'],[48,'Strings'],[52,'Choir'],[73,'Flute'],[80,'Square Lead'],
   [88,'New Age Pad'],[91,'Choir Pad'],[98,'Crystal'],[104,'Sitar'],[114,'Steel Drums'],
 ];
+const CFG_VER = 2;
 const DEFAULTS = {
-  name:'player', instrument:12,
+  ver:CFG_VER, name:'player', instrument:12,
   volume:0.8, reverb:0.25, hold:false, localAudio:true,
   scale:'Minor Pentatonic', rootPc:9, baseOct:3, cols:4, rows:5,
   velMode:'pady', fixedVel:100, tiltVel:true, slideRetrig:true,
-  shakeOn:true, thresh:3.0, refrac:70, shakeGain:0.9, gyroAssist:0.008,
-  chPad:1, chShake:10, sendCC:true,
+  shakeOn:true, thresh:4.5, refrac:90, shakeGain:0.9, gyroAssist:0,
+  spaceOn:true, spaceLevel:0.6, spaceCurve:1.7, spaceOct:-1,
+  chPad:1, chShake:10, chSpace:2, sendCC:true,
   wsUrl:'', midiOutId:'',
 };
 const cfg = Object.assign({}, DEFAULTS);
-try { Object.assign(cfg, JSON.parse(localStorage.getItem('s2m.cfg')||'{}')); } catch(e){}
+try {
+  const st = JSON.parse(localStorage.getItem('s2m.cfg')||'{}');
+  // v1 shipped a trigger-happy shake detector; force the new tuning
+  if (!st.ver || st.ver < 2){ delete st.thresh; delete st.refrac; delete st.gyroAssist; st.ver = CFG_VER; }
+  Object.assign(cfg, st);
+} catch(e){}
 const saveCfg = () => { try{ localStorage.setItem('s2m.cfg', JSON.stringify(cfg)); }catch(e){} };
 
 let clientId = localStorage.getItem('s2m.id');
@@ -339,6 +363,7 @@ function ensureAudio(){
     }
   }
   conv.buffer = ir;
+  A.conv = conv;
   A.wet = ctx.createGain(); A.wet.gain.value = cfg.reverb;
   A.wet.connect(conv); conv.connect(A.master);
 
@@ -492,6 +517,116 @@ function shakerHit(vel, kind, tiltBright){
   setTimeout(()=>{ try{g.disconnect();}catch(e){} }, (dec+0.3)*1000);
 }
 
+/* --- space pad: always sounding, tilt controls how loud ------------------- */
+/* upright (gravity in the screen plane) = loud + bright, flat on the table = silent */
+const SPACE = {
+  built:false, gain:null, filt:null, oscs:[], det:null,
+  level:0, base:57, midiOn:false, notes:[], lastCC:-1, ccT:0, lastG:-1, lastF:-1,
+};
+
+function spaceIntervals(){
+  const sc = scaleNotes();
+  const third = sc.indexOf(3)>=0 ? 3 : (sc.indexOf(4)>=0 ? 4 : (sc.indexOf(5)>=0 ? 5 : 7));
+  const fifth = sc.indexOf(7)>=0 ? 7 : (sc.indexOf(6)>=0 ? 6 : (sc.indexOf(8)>=0 ? 8 : 12));
+  return [0, fifth, 12, 12+third];
+}
+
+function buildSpace(){
+  if (SPACE.built || !A.ready) return;
+  const ctx = A.ctx, t = ctx.currentTime;
+
+  const g = SPACE.gain = ctx.createGain(); g.gain.value = 0;
+  const f = SPACE.filt = ctx.createBiquadFilter();
+  f.type = 'lowpass'; f.frequency.value = 400; f.Q.value = 2.4;
+  f.connect(g);
+
+  // its own send levels — the pad reverb slider shouldn't be able to dry this out
+  const dry = ctx.createGain(); dry.gain.value = 0.42; g.connect(dry); dry.connect(A.master);
+  const wet = ctx.createGain(); wet.gain.value = 0.85; g.connect(wet);
+  if (A.conv) wet.connect(A.conv); else wet.connect(A.master);
+
+  // slow drift on detune + filter, so it never sits still
+  const det = SPACE.det = ctx.createGain(); det.gain.value = 7;      // cents
+  const l1 = ctx.createOscillator(); l1.type='sine'; l1.frequency.value = 0.09;
+  l1.connect(det); l1.start(t);
+  const fdep = ctx.createGain(); fdep.gain.value = 180;              // Hz
+  const l2 = ctx.createOscillator(); l2.type='sine'; l2.frequency.value = 0.061;
+  l2.connect(fdep); fdep.connect(f.frequency); l2.start(t);
+
+  const add = (semi, type, lvl, cents) => {
+    const o = ctx.createOscillator(); o.type = type; o.detune.value = cents;
+    const og = ctx.createGain(); og.gain.value = lvl;
+    o.connect(og); og.connect(f);
+    det.connect(o.detune);
+    o.start(t);
+    SPACE.oscs.push({o, semi});
+  };
+  add(-12,'sine',     0.55, 0);
+  spaceIntervals().forEach((semi, i) => {
+    const type = i<2 ? 'sawtooth' : 'triangle';
+    const lvl = (i<2 ? 0.20 : 0.13);
+    add(semi, type, lvl, -6);
+    add(semi, type, lvl,  6);
+  });
+
+  SPACE.built = true;
+  retuneSpace();
+  log('space pad running — tilt upright to hear it');
+}
+
+function retuneSpace(){
+  if (!SPACE.built) return;
+  const base = clamp(12*(cfg.baseOct+1) + cfg.rootPc + 12*cfg.spaceOct, 12, 108);
+  SPACE.base = base;
+  const t = A.ctx.currentTime;
+  for (const v of SPACE.oscs){
+    const midi = base + v.semi;
+    v.o.frequency.setTargetAtTime(440*Math.pow(2,(midi-69)/12), t, 0.12);
+  }
+}
+
+function updateSpace(dt){
+  if (!SPACE.built) return;
+  const want = cfg.spaceOn ? Math.pow(clamp(S.tiltUp,0,1), cfg.spaceCurve) : 0;
+  SPACE.level += (want - SPACE.level) * Math.min(1, dt*5);
+  const lvl = SPACE.level, t = A.ctx.currentTime;
+
+  // only schedule when it actually moves, so a phone held still doesn't pile up
+  // thousands of automation events
+  const wantG = (cfg.localAudio ? 1 : 0) * lvl * cfg.spaceLevel * 0.55;
+  if (Math.abs(wantG - SPACE.lastG) > 0.0015){
+    SPACE.lastG = wantG;
+    SPACE.gain.gain.setTargetAtTime(wantG, t, 0.05);
+  }
+  const wantF = 260 + 2900*lvl*lvl;
+  if (Math.abs(wantF - SPACE.lastF) > 4){
+    SPACE.lastF = wantF;
+    SPACE.filt.frequency.setTargetAtTime(wantF, t, 0.08);
+  }
+
+  // mirror it out as sustained notes + expression so a DAW can play the same swell
+  if (!SPACE.midiOn && cfg.spaceOn && lvl > 0.07){
+    SPACE.midiOn = true;
+    const seen = {};
+    SPACE.notes = spaceIntervals().slice(0,3)
+      .map(i => clamp(SPACE.base + i, 0, 127))
+      .filter(n => seen[n] ? false : (seen[n]=1));
+    for (const n of SPACE.notes) noteOn(cfg.chSpace, n, 80);
+  } else if (SPACE.midiOn && (lvl < 0.035 || !cfg.spaceOn)){
+    SPACE.midiOn = false;
+    for (const n of SPACE.notes) noteOff(cfg.chSpace, n);
+    SPACE.notes = [];
+  }
+  if (SPACE.midiOn && cfg.sendCC){
+    const T = now();
+    if (T - SPACE.ccT > 50){
+      SPACE.ccT = T;
+      const cc = clamp(Math.round(lvl*127),0,127);
+      if (cc !== SPACE.lastCC){ SPACE.lastCC = cc; ccOut(cfg.chSpace, 11, cc); }
+    }
+  }
+}
+
 /* ============================================================ MIDI OUT === */
 const MIDI = { access:null, out:null };
 async function initMidi(){
@@ -585,6 +720,10 @@ function ccOut(ch, cc, val){
 function panic(){
   for (const [id,t] of touches){ releaseVoice(t.voice, true); noteOff(cfg.chPad, t.note); }
   touches.clear();
+  if (SPACE.midiOn){
+    for (const n of SPACE.notes) noteOff(cfg.chSpace, n);
+    SPACE.notes = []; SPACE.midiOn = false; SPACE.lastCC = -1;
+  }
   for (let ch=1; ch<=16; ch++){ midiSend([0xB0|((ch-1)&15),123,0]); }
   wsSend({type:'panic'});
   log('panic — all notes off');
@@ -592,20 +731,30 @@ function panic(){
 
 /* ============================================================== SENSORS == */
 const S = {
-  alpha:0, beta:0, gamma:0, haveOrient:false,
+  alpha:0, beta:0, gamma:0, haveOrient:false, tiltUp:0,
   ax:0, ay:0, az:0, gx:0, gy:0, gz:0,     // linear accel / gravity estimate
-  mag:0, sig:0, rot:0, energy:0, peak:0,
+  mag:0, magLP:0, sigM:0, gate:false,      // orientation-invariant |a| high-pass
+  sig:0, rot:0, energy:0, peak:0, floor:0.15,
   hits:0, lastHit:0, lastHitVel:0, hitFlash:0, kind:'shaker',
   hz:0, hzCount:0, hzT:0, lastEvent:0, haveMotion:false,
   s1:0, s2:0,                              // smoothing history for peak detect
-  scope:new Float32Array(320), scopeHits:new Float32Array(320), scopeI:0,
+  scope:new Float32Array(320), scopeHits:new Float32Array(320),
+  scopeGate:new Float32Array(320), scopeI:0,
 };
+// auto noise floor is a safety net on top of the manual threshold
+function effThresh(){ return Math.max(cfg.thresh, S.floor*4); }
 
 function onOrient(e){
   if (e.alpha===null && e.beta===null && e.gamma===null) return;
   S.haveOrient = true;
   S.alpha = e.alpha||0; S.beta = e.beta||0; S.gamma = e.gamma||0;
   S.lastEvent = now();
+  if (!S.haveMotion){
+    // no accelerometer stream: derive verticality from the euler angles instead
+    const b = S.beta*Math.PI/180, g = S.gamma*Math.PI/180;
+    const cz = Math.cos(b)*Math.cos(g);
+    S.tiltUp = clamp(Math.sqrt(Math.max(0, 1 - cz*cz)), 0, 1);
+  }
 }
 
 function onMotion(e){
@@ -616,13 +765,28 @@ function onMotion(e){
 
   const ai = e.accelerationIncludingGravity || e.acceleration;
   if (ai && ai.x!==null){
+    const rx = ai.x||0, ry = ai.y||0, rz = ai.z||0;
     // low-pass to track gravity, subtract to get the shaking part
-    const a = 0.86;
-    S.gx = a*S.gx + (1-a)*(ai.x||0);
-    S.gy = a*S.gy + (1-a)*(ai.y||0);
-    S.gz = a*S.gz + (1-a)*(ai.z||0);
-    S.ax = (ai.x||0) - S.gx; S.ay = (ai.y||0) - S.gy; S.az = (ai.z||0) - S.gz;
+    const a = 0.90;
+    S.gx = a*S.gx + (1-a)*rx;
+    S.gy = a*S.gy + (1-a)*ry;
+    S.gz = a*S.gz + (1-a)*rz;
+    S.ax = rx - S.gx; S.ay = ry - S.gy; S.az = rz - S.gz;
     S.mag = Math.hypot(S.ax, S.ay, S.az);
+
+    // How upright the phone is: the part of gravity lying in the screen plane.
+    // 0 = flat on a table, 1 = standing on any edge. Independent of which way
+    // it is rotated, which is what makes it usable as a volume control.
+    const gLen = Math.hypot(S.gx, S.gy, S.gz) || 9.81;
+    S.tiltUp = clamp(Math.hypot(S.gx, S.gy)/gLen, 0, 1);
+
+    // Second, orientation-invariant signal: high-pass the *magnitude* of total
+    // acceleration. |gravity| stays ~9.81 however you rotate the phone, so
+    // tilting barely moves this — only real translation does. It is the gate
+    // that stops a brisk tilt from being heard as a shake.
+    const tot = Math.hypot(rx, ry, rz);
+    S.magLP = S.magLP ? S.magLP*0.97 + tot*0.03 : tot;
+    S.sigM = Math.abs(tot - S.magLP);
   }
   const rr = e.rotationRate;
   if (rr) S.rot = Math.hypot(rr.alpha||0, rr.beta||0, rr.gamma||0);
@@ -637,21 +801,31 @@ function onMotion(e){
   S.sig = sig;
   S.energy = Math.max(sig, S.energy*0.90);
   S.peak = Math.max(S.peak*0.985, S.energy);
+  S.floor = S.floor*0.998 + Math.min(sig, 2.5)*0.002;
+  S.gate = S.sigM > Math.max(0.28, cfg.thresh*0.10);
 
-  // peak-pick the smoothed signal: each direction reversal of a shake = one hit
+  if (CAL.active){ CAL.max = Math.max(CAL.max, sig); CAL.maxM = Math.max(CAL.maxM, S.sigM); }
+
+  // Peak-pick the smoothed signal: each direction reversal of a shake is one
+  // hit. The gate is what rejects tilting, so no extra hysteresis latch is
+  // needed — one would jam during sustained fast shaking, because this is a
+  // rectified magnitude that never falls back to zero mid-shake.
+  const th = effThresh();
   const sm = S.s1*0.55 + sig*0.45;
-  if (cfg.shakeOn && S.s1 > cfg.thresh && S.s1 >= S.s2 && S.s1 > sm && t - S.lastHit > cfg.refrac){
+  if (cfg.shakeOn && !CAL.active && S.gate &&
+      S.s1 > th && S.s1 >= S.s2 && S.s1 > sm && t - S.lastHit > cfg.refrac){
     fireShake(S.s1, t);
   }
   S.s2 = S.s1; S.s1 = sm;
 
-  pushScope(sig);
+  pushScope(sig, S.gate);
   maybeSendTiltCC(t);
 }
 
-function pushScope(v){
+function pushScope(v, gate){
   S.scope[S.scopeI] = v;
   S.scopeHits[S.scopeI] = 0;
+  S.scopeGate[S.scopeI] = gate ? 1 : 0;
   S.scopeI = (S.scopeI+1) % S.scope.length;
 }
 function markScopeHit(v){
@@ -659,9 +833,30 @@ function markScopeHit(v){
   S.scopeHits[i] = v;
 }
 
+/* hold the phone still for a moment and take the measured noise as the floor */
+const CAL = { active:false, until:0, max:0, maxM:0, timer:null };
+function calibrate(){
+  const btn = $('btnCal');
+  if (CAL.active) return;
+  CAL.active = true; CAL.max = 0; CAL.maxM = 0; CAL.until = now()+2500;
+  btn.disabled = true;
+  log('calibrating — hold the phone still');
+  CAL.timer = setInterval(()=>{
+    const left = CAL.until - now();
+    if (left > 0){ btn.textContent = 'hold still… '+(left/1000).toFixed(1)+'s'; return; }
+    clearInterval(CAL.timer); CAL.active = false;
+    btn.disabled = false; btn.textContent = 'calibrate';
+    if (!S.haveMotion){ log('calibrate: no motion data to measure'); return; }
+    cfg.thresh = clamp(Math.round((CAL.max*3 + 1.2)*10)/10, 1.5, 12);
+    S.floor = CAL.max*0.6; saveCfg();
+    $('cThresh').value = cfg.thresh; $('vThresh').textContent = cfg.thresh.toFixed(1);
+    log('calibrated: idle peak '+CAL.max.toFixed(2)+' → threshold '+cfg.thresh.toFixed(1));
+  }, 100);
+}
+
 function fireShake(amp, t){
   S.lastHit = t; S.hits++;
-  const over = (amp - cfg.thresh) / (cfg.thresh*2.4);
+  const over = (amp - effThresh()) / (cfg.thresh*2.4);
   const vel = clamp(Math.round(38 + 89*clamp(Math.sqrt(clamp(over,0,1.6)),0,1)), 1, 127);
   const kind = shakerVoiceFor(S.gamma);
   S.kind = kind.name; S.lastHitVel = vel; S.hitFlash = 1;
@@ -835,6 +1030,7 @@ document.addEventListener('touchmove', e=>{ if (e.target===padCv) e.preventDefau
 /* ================================================================ DRAW === */
 const tiltCv = $('tiltCv'), tiltCtx = tiltCv.getContext('2d');
 const scopeCv = $('scopeCv'), scopeCtx = scopeCv.getContext('2d');
+const spaceCv = $('spaceCv'), spaceCtx = spaceCv.getContext('2d');
 
 function fit(cv){
   const r = cv.getBoundingClientRect();
@@ -844,7 +1040,7 @@ function fit(cv){
   return dpr;
 }
 function rrect(c,x,y,w,h,r){
-  r = Math.min(r, w/2, h/2);
+  r = Math.max(0, Math.min(r, w/2, h/2));   // negative radius throws in Firefox
   c.beginPath();
   c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r);
   c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath();
@@ -887,15 +1083,54 @@ function drawTilt(){
   c.fillText(S.kind, cx, H-2*dpr);
 }
 
+function drawSpace(){
+  const dpr = fit(spaceCv), c = spaceCtx, W = spaceCv.width, H = spaceCv.height;
+  c.clearRect(0,0,W,H);
+  const top = 15*dpr, bot = H - 13*dpr, bh = bot - top;
+  if (bh <= 0) return;
+  const bw = Math.min(14*dpr, W - 8*dpr), bx = (W-bw)/2;
+
+  rrect(c, bx, top, bw, bh, bw/2);
+  c.fillStyle = '#0a0e15'; c.fill();
+  c.strokeStyle = '#232c3d'; c.lineWidth = 1*dpr; c.stroke();
+
+  const lvl = clamp(SPACE.level, 0, 1);
+  if (lvl > 0.004){
+    const fh = bh*lvl;
+    c.save();
+    rrect(c, bx, top, bw, bh, bw/2); c.clip();
+    const g = c.createLinearGradient(0, bot, 0, top);
+    g.addColorStop(0, '#2a7fa8'); g.addColorStop(0.55, '#5ad1ff'); g.addColorStop(1, '#c58bff');
+    c.fillStyle = g;
+    c.fillRect(bx, bot-fh, bw, fh);
+    c.restore();
+    c.save();
+    c.shadowColor = 'rgba(90,209,255,.9)'; c.shadowBlur = 10*dpr*lvl;
+    c.strokeStyle = 'rgba(160,230,255,'+(0.25+0.6*lvl)+')'; c.lineWidth = 1.5*dpr;
+    c.beginPath(); c.moveTo(bx-1*dpr, bot-fh); c.lineTo(bx+bw+1*dpr, bot-fh); c.stroke();
+    c.restore();
+  }
+  // raw tilt tick, so you can see the sensor even with the pad switched off
+  const ty = bot - bh*clamp(S.tiltUp,0,1);
+  c.strokeStyle = 'rgba(255,90,180,.75)'; c.lineWidth = 1*dpr;
+  c.beginPath(); c.moveTo(bx-3*dpr, ty); c.lineTo(bx+bw+3*dpr, ty); c.stroke();
+
+  c.font = (8.5*dpr)+'px ui-sans-serif,system-ui,sans-serif';
+  c.textAlign = 'center';
+  c.fillStyle = cfg.spaceOn ? '#8b97ad' : '#5b6478';
+  c.fillText(cfg.spaceOn ? Math.round(lvl*100)+'%' : 'off', W/2, H-3*dpr);
+}
+
 function drawScope(dt){
   const dpr = fit(scopeCv), c = scopeCtx, W = scopeCv.width, H = scopeCv.height;
   c.clearRect(0,0,W,H);
   const n = S.scope.length, top = 13*dpr, bh = H - top - 2*dpr;
-  const maxV = Math.max(6, cfg.thresh*2.2, S.peak*1.05);
+  const th = effThresh();
+  const maxV = Math.max(6, th*2.2, S.peak*1.05);
   const sx = W/n;
 
   // threshold line
-  const ty = top + bh*(1 - clamp(cfg.thresh/maxV,0,1));
+  const ty = top + bh*(1 - clamp(th/maxV,0,1));
   c.strokeStyle = 'rgba(251,191,36,.55)'; c.setLineDash([4*dpr,4*dpr]); c.lineWidth = 1*dpr;
   c.beginPath(); c.moveTo(0,ty); c.lineTo(W,ty); c.stroke(); c.setLineDash([]);
 
@@ -917,6 +1152,14 @@ function drawScope(dt){
     i?c.lineTo(i*sx,y):c.moveTo(i*sx,y);
   }
   c.stroke();
+
+  // gate strip along the bottom: lit where the motion was a real translation
+  // rather than a rotation, i.e. where a hit is allowed to fire at all
+  for (let i=0;i<n;i++){
+    if (!S.scopeGate[(S.scopeI+i)%n]) continue;
+    c.fillStyle = 'rgba(74,222,128,.5)';
+    c.fillRect(i*sx, top+bh-2.5*dpr, sx+1, 2.5*dpr);
+  }
 
   // hit markers
   for (let i=0;i<n;i++){
@@ -946,6 +1189,7 @@ function drawPads(dt){
   const total = cfg.cols*cfg.rows;
   if (padGlow.length < total) padGlow = new Float32Array(total);
   c.clearRect(0,0,g.W,g.H);
+  if (g.cw <= 1 || g.ch <= 1) return;   // canvas not laid out yet / too small
 
   const held = new Set(); for (const t of touches.values()) held.add(t.pad);
 
@@ -996,22 +1240,25 @@ function drawPads(dt){
   }
 }
 
-let lastFrame = now(), numT = 0;
+let lastFrame = now(), numT = 0, panicHot = false;
 function frame(){
   const t = now(), dt = Math.min(0.1, (t-lastFrame)/1000); lastFrame = t;
   // decay energy visually even when no sensor events arrive
   S.energy *= Math.pow(0.05, dt);
   if (t - S.hzT > 1200){ S.hz = 0; S.hzT = t; S.hzCount = 0; }
-  drawTilt(); drawScope(dt); drawPads(dt);
+  updateSpace(dt);
+  drawTilt(); drawSpace(); drawScope(dt); drawPads(dt);
   if (t - numT > 120){
     numT = t;
-    $('nA').textContent = Math.round(S.alpha)+'°';
     $('nB').textContent = Math.round(S.beta)+'°';
     $('nG').textContent = Math.round(S.gamma)+'°';
+    $('nUp').textContent = Math.round(S.tiltUp*100)+'%';
     $('nMag').textContent = S.mag.toFixed(1);
     $('nRot').textContent = Math.round(S.rot);
     $('nHits').textContent = S.hits;
     $('nHz').textContent = S.hz;
+    const sounding = touches.size>0 || SPACE.midiOn;
+    if (sounding !== panicHot){ panicHot = sounding; $('btnPanic').className = sounding ? 'danger' : 'ghost'; }
     flushLog();
   }
   requestAnimationFrame(frame);
@@ -1022,6 +1269,14 @@ function status(dotId, cls, txt){
   const d = $(dotId); if (d) d.className = 'dot'+(cls?' '+cls:'');
   const map = {dSens:'tSens', dOut:'tOut', dWs:'tWs'};
   const t = $(map[dotId]); if (t && txt!==undefined) t.textContent = txt;
+}
+
+/* key or octave changed → retune the drone and restate its held MIDI notes */
+function respace(){
+  if (!SPACE.built) return;
+  const wasOn = SPACE.midiOn;
+  if (wasOn){ for (const n of SPACE.notes) noteOff(cfg.chSpace, n); SPACE.midiOn = false; SPACE.notes = []; }
+  retuneSpace();
 }
 
 function bind(){
@@ -1055,6 +1310,11 @@ function bind(){
     $('cRefrac').value = cfg.refrac; num('vRefrac', cfg.refrac);
     $('cShakeGain').value = cfg.shakeGain; num('vShakeGain', cfg.shakeGain.toFixed(2));
     $('cGyroAssist').value = cfg.gyroAssist; num('vGyroAssist', cfg.gyroAssist.toFixed(3));
+    $('cSpaceOn').checked = cfg.spaceOn;
+    $('cSpaceLevel').value = cfg.spaceLevel; num('vSpaceLevel', Math.round(cfg.spaceLevel*100)+'%');
+    $('cSpaceCurve').value = cfg.spaceCurve; num('vSpaceCurve', cfg.spaceCurve.toFixed(1));
+    $('cSpaceOct').value = cfg.spaceOct; num('vSpaceOct', (cfg.spaceOct>0?'+':'')+cfg.spaceOct);
+    $('cChSpace').value = cfg.chSpace;
     $('cChPad').value = cfg.chPad; $('cChShake').value = cfg.chShake;
     $('cSendCC').checked = cfg.sendCC;
     $('cWs').value = cfg.wsUrl;
@@ -1074,9 +1334,9 @@ function bind(){
   setNum('cRev','reverb',{id:'vRev',f:v=>Math.round(v*100)+'%'},()=>{ if(A.wet) A.wet.gain.value = cfg.reverb; });
   on('cHold','change',e=>{ cfg.hold=e.target.checked; saveCfg(); });
   on('cLocal','change',e=>{ cfg.localAudio=e.target.checked; saveCfg(); });
-  on('cScale','change',e=>{ cfg.scale=e.target.value; saveCfg(); });
-  on('cRoot','change',e=>{ cfg.rootPc=parseInt(e.target.value,10); saveCfg(); });
-  setNum('cOct','baseOct',{id:'vOct',f:v=>'C'+v});
+  on('cScale','change',e=>{ cfg.scale=e.target.value; saveCfg(); respace(); });
+  on('cRoot','change',e=>{ cfg.rootPc=parseInt(e.target.value,10); saveCfg(); respace(); });
+  setNum('cOct','baseOct',{id:'vOct',f:v=>'C'+v}, respace);
   setNum('cCols','cols',{id:'vCols',f:v=>v});
   setNum('cRows','rows',{id:'vRows',f:v=>v});
   on('cVelMode','change',e=>{ cfg.velMode=e.target.value; saveCfg(); });
@@ -1088,6 +1348,15 @@ function bind(){
   setNum('cRefrac','refrac',{id:'vRefrac',f:v=>v});
   setNum('cShakeGain','shakeGain',{id:'vShakeGain',f:v=>v.toFixed(2)});
   setNum('cGyroAssist','gyroAssist',{id:'vGyroAssist',f:v=>v.toFixed(3)});
+  on('cSpaceOn','change',e=>{ cfg.spaceOn=e.target.checked; saveCfg(); ensureAudio(); buildSpace(); });
+  setNum('cSpaceLevel','spaceLevel',{id:'vSpaceLevel',f:v=>Math.round(v*100)+'%'});
+  setNum('cSpaceCurve','spaceCurve',{id:'vSpaceCurve',f:v=>v.toFixed(1)});
+  setNum('cSpaceOct','spaceOct',{id:'vSpaceOct',f:v=>(v>0?'+':'')+v}, respace);
+  on('cChSpace','change',e=>{
+    if (SPACE.midiOn){ for (const n of SPACE.notes) noteOff(cfg.chSpace,n); SPACE.midiOn=false; SPACE.notes=[]; }
+    cfg.chSpace=clamp(parseInt(e.target.value,10)||2,1,16); e.target.value=cfg.chSpace; saveCfg();
+  });
+  on('btnCal','click',calibrate);
   on('cChPad','change',e=>{ cfg.chPad=clamp(parseInt(e.target.value,10)||1,1,16); e.target.value=cfg.chPad; saveCfg(); });
   on('cChShake','change',e=>{ cfg.chShake=clamp(parseInt(e.target.value,10)||10,1,16); e.target.value=cfg.chShake; saveCfg(); });
   on('cSendCC','change',e=>{ cfg.sendCC=e.target.checked; saveCfg(); });
@@ -1111,9 +1380,16 @@ function bind(){
     else if (d.requestFullscreen) d.requestFullscreen({navigationUI:'hide'}).catch(()=>{});
   });
 
-  // desktop shake testing
+  // desktop testing: space = shake, arrows = fake tilt
   window.addEventListener('keydown', e=>{
-    if (e.code==='Space'){ e.preventDefault(); S.rot = 220; fireShake(cfg.thresh*1.9, now()); pushScope(cfg.thresh*1.9); markScopeHit(0.8); }
+    if (e.code==='Space'){
+      e.preventDefault(); S.rot = 220;
+      const a = effThresh()*1.9;
+      fireShake(a, now()); pushScope(a, true); markScopeHit(0.8);
+    } else if (e.code==='ArrowUp' || e.code==='ArrowDown'){
+      e.preventDefault();
+      S.tiltUp = clamp(S.tiltUp + (e.code==='ArrowUp' ? 0.12 : -0.12), 0, 1);
+    }
   });
 }
 
@@ -1121,6 +1397,7 @@ async function start(){
   $('overlay').style.display = 'none';
   ensureAudio();
   startSensors();                 // must stay inside the user gesture on iOS
+  buildSpace();
   status('dOut','warn','loading');
   await initWaf();
   if (!WAF.player) status('dOut','ok','synth');
