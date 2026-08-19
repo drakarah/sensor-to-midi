@@ -1,0 +1,1144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>sensor → midi</title>
+<style>
+  :root{
+    --bg:#0b0d12; --panel:#12161f; --panel2:#171d29; --line:#232c3d;
+    --fg:#e8edf7; --dim:#8b97ad; --acc:#5ad1ff; --acc2:#ff5ab4; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171;
+    --radius:12px;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none;}
+  body{
+    background:var(--bg); color:var(--fg);
+    font:13px/1.35 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    touch-action:none; user-select:none; -webkit-user-select:none;
+  }
+  #app{
+    position:fixed; inset:0; display:flex; flex-direction:column;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  /* ---------- top bar ---------- */
+  #bar{display:flex; align-items:center; gap:8px; padding:8px 10px; border-bottom:1px solid var(--line); background:var(--panel);}
+  #bar h1{font-size:13px; font-weight:600; margin:0; letter-spacing:.06em; text-transform:uppercase; color:var(--dim); white-space:nowrap;}
+  .grow{flex:1 1 auto; min-width:0;}
+  button{
+    font:inherit; font-weight:600; color:var(--fg); background:var(--panel2);
+    border:1px solid var(--line); border-radius:10px; padding:7px 11px; cursor:pointer;
+  }
+  button:active{transform:translateY(1px);}
+  button.primary{background:linear-gradient(180deg,#2aa9d8,#1a7fae); border-color:#2aa9d8; color:#04121a;}
+  button.ghost{background:transparent;}
+  button.on{background:#16384a; border-color:var(--acc); color:var(--acc);}
+  button.danger{background:#3a1620; border-color:#7a2637; color:#ffb3c1;}
+  .pill{display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--dim); border:1px solid var(--line); border-radius:999px; padding:3px 8px; white-space:nowrap;}
+  .dot{width:7px; height:7px; border-radius:50%; background:#3b465c; flex:0 0 auto;}
+  .dot.ok{background:var(--ok); box-shadow:0 0 8px var(--ok);}
+  .dot.warn{background:var(--warn);}
+  .dot.bad{background:var(--bad);}
+
+  /* ---------- meters ---------- */
+  #meters{display:flex; gap:8px; padding:8px 10px; border-bottom:1px solid var(--line); background:#0e121a; align-items:stretch;}
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:6px; position:relative; overflow:hidden;}
+  .card h2{position:absolute; top:5px; left:8px; margin:0; font-size:9px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim); pointer-events:none;}
+  #tiltCard{flex:0 0 104px;}
+  #shakeCard{flex:1 1 auto; min-width:0; display:flex; flex-direction:column;}
+  #tiltCv{width:100%; height:96px; display:block;}
+  #scopeCv{width:100%; flex:1 1 auto; min-height:64px; display:block;}
+  #nums{display:flex; gap:6px; flex-wrap:wrap; padding:4px 2px 0; font-variant-numeric:tabular-nums;}
+  #nums span{font-size:10px; color:var(--dim);}
+  #nums b{color:var(--fg); font-weight:600;}
+
+  /* ---------- pads ---------- */
+  #padWrap{flex:1 1 auto; position:relative; min-height:0;}
+  #padCv{position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none;}
+  #overlay{
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    flex-direction:column; gap:14px; text-align:center; padding:24px;
+    background:rgba(11,13,18,.92); backdrop-filter:blur(3px); z-index:5;
+  }
+  #overlay p{max-width:30em; color:var(--dim); margin:0; line-height:1.5;}
+  #overlay button{font-size:17px; padding:16px 30px; border-radius:14px;}
+
+  /* ---------- settings sheet ---------- */
+  #sheet{
+    position:absolute; inset:0; z-index:20; display:flex; flex-direction:column;
+    background:rgba(6,8,12,.6); backdrop-filter:blur(2px);
+  }
+  #sheet[hidden]{display:none;}
+  #sheetInner{
+    margin-top:auto; background:var(--panel); border-top:1px solid var(--line);
+    border-radius:16px 16px 0 0; max-height:92%; display:flex; flex-direction:column;
+    padding-bottom:env(safe-area-inset-bottom);
+  }
+  #sheetHead{display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--line);}
+  #sheetBody{overflow:auto; -webkit-overflow-scrolling:touch; padding:10px 12px 22px; touch-action:pan-y;}
+  fieldset{border:1px solid var(--line); border-radius:var(--radius); margin:0 0 12px; padding:10px 10px 12px; background:#0f131b;}
+  legend{font-size:10px; letter-spacing:.14em; text-transform:uppercase; color:var(--acc); padding:0 6px;}
+  .row{display:flex; align-items:center; gap:8px; margin:7px 0; flex-wrap:wrap;}
+  .row>label{flex:0 0 108px; color:var(--dim); font-size:11px;}
+  .row .val{margin-left:auto; font-size:11px; color:var(--fg); font-variant-numeric:tabular-nums; min-width:3.4em; text-align:right;}
+  select,input[type=text],input[type=number]{
+    font:inherit; color:var(--fg); background:var(--panel2); border:1px solid var(--line);
+    border-radius:8px; padding:6px 8px; min-width:0; flex:1 1 120px;
+  }
+  input[type=range]{flex:1 1 120px; accent-color:var(--acc); touch-action:pan-y;}
+  input[type=checkbox]{width:18px; height:18px; accent-color:var(--acc);}
+  #log{font:10px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--dim); background:#080a0f; border:1px solid var(--line); border-radius:8px; padding:6px; height:120px; overflow:auto; white-space:pre; touch-action:pan-y;}
+  details summary{cursor:pointer; color:var(--acc); font-size:11px;}
+  pre{font:10px/1.5 ui-monospace,Menlo,monospace; color:var(--dim); background:#080a0f; border:1px solid var(--line); border-radius:8px; padding:8px; overflow:auto; white-space:pre; touch-action:pan-x pan-y;}
+  code{font-family:ui-monospace,Menlo,monospace; color:var(--acc);}
+  .hint{font-size:11px; color:var(--dim); margin:6px 0 0;}
+  .sep{height:1px; background:var(--line); margin:10px 0;}
+  @media (max-width:380px){ .row>label{flex-basis:82px;} }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <div id="bar">
+    <h1>sensor&nbsp;→&nbsp;midi</h1>
+    <span class="pill"><i class="dot" id="dSens"></i><span id="tSens">sensors</span></span>
+    <span class="pill"><i class="dot" id="dOut"></i><span id="tOut">audio</span></span>
+    <span class="grow"></span>
+    <button class="ghost" id="btnFull" title="fullscreen">⛶</button>
+    <button class="danger" id="btnPanic" title="all notes off">panic</button>
+    <button class="ghost" id="btnCfg" title="settings">⚙</button>
+  </div>
+
+  <div id="meters">
+    <div class="card" id="tiltCard"><h2>gyro</h2><canvas id="tiltCv"></canvas></div>
+    <div class="card" id="shakeCard"><h2>accel / shake</h2>
+      <canvas id="scopeCv"></canvas>
+      <div id="nums">
+        <span>α<b id="nA">–</b></span>
+        <span>β<b id="nB">–</b></span>
+        <span>γ<b id="nG">–</b></span>
+        <span>|a|<b id="nMag">–</b></span>
+        <span>ω<b id="nRot">–</b></span>
+        <span>hits<b id="nHits">0</b></span>
+        <span>Hz<b id="nHz">0</b></span>
+      </div>
+    </div>
+  </div>
+
+  <div id="padWrap">
+    <canvas id="padCv"></canvas>
+    <div id="overlay">
+      <button class="primary" id="btnStart">Tap to start</button>
+      <p id="startNote">Enables audio and asks for motion-sensor access.<br>
+      Tilt your phone, shake it like a shaker, and play the pads with several fingers at once.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ================= settings ================= -->
+<div id="sheet" hidden>
+  <div id="sheetInner">
+    <div id="sheetHead">
+      <strong>Settings</strong><span class="grow"></span>
+      <button class="ghost" id="btnCfgClose">done</button>
+    </div>
+    <div id="sheetBody">
+
+      <fieldset><legend>player</legend>
+        <div class="row"><label>name</label><input type="text" id="cName" maxlength="16" placeholder="player"></div>
+        <div class="row"><label>client id</label><span class="val" id="cClient" style="min-width:auto"></span></div>
+      </fieldset>
+
+      <fieldset><legend>instrument</legend>
+        <div class="row"><label>sound</label><select id="cInst"></select></div>
+        <div class="row"><label>volume</label><input type="range" id="cVol" min="0" max="1" step="0.01"><span class="val" id="vVol"></span></div>
+        <div class="row"><label>reverb</label><input type="range" id="cRev" min="0" max="0.8" step="0.01"><span class="val" id="vRev"></span></div>
+        <div class="row"><label>hold notes</label><input type="checkbox" id="cHold"><span class="hint" style="margin:0">off = let the sample ring out</span></div>
+        <div class="row"><label>local audio</label><input type="checkbox" id="cLocal"></div>
+      </fieldset>
+
+      <fieldset><legend>pads</legend>
+        <div class="row"><label>scale</label><select id="cScale"></select></div>
+        <div class="row"><label>root</label><select id="cRoot"></select></div>
+        <div class="row"><label>octave</label><input type="range" id="cOct" min="1" max="6" step="1"><span class="val" id="vOct"></span></div>
+        <div class="row"><label>columns</label><input type="range" id="cCols" min="2" max="8" step="1"><span class="val" id="vCols"></span></div>
+        <div class="row"><label>rows</label><input type="range" id="cRows" min="2" max="8" step="1"><span class="val" id="vRows"></span></div>
+        <div class="row"><label>velocity</label><select id="cVelMode">
+          <option value="pady">pad Y (top = loud)</option>
+          <option value="pressure">touch pressure</option>
+          <option value="size">touch size</option>
+          <option value="fixed">fixed</option>
+        </select></div>
+        <div class="row"><label>fixed vel</label><input type="range" id="cFixedVel" min="1" max="127" step="1"><span class="val" id="vFixedVel"></span></div>
+        <div class="row"><label>tilt → vel</label><input type="checkbox" id="cTiltVel"><span class="hint" style="margin:0">tilt forward = softer</span></div>
+        <div class="row"><label>slide retrig</label><input type="checkbox" id="cSlide"><span class="hint" style="margin:0">drag across pads to retrigger</span></div>
+      </fieldset>
+
+      <fieldset><legend>shaker</legend>
+        <div class="row"><label>enabled</label><input type="checkbox" id="cShake"></div>
+        <div class="row"><label>threshold</label><input type="range" id="cThresh" min="0.6" max="12" step="0.1"><span class="val" id="vThresh"></span></div>
+        <div class="row"><label>min gap ms</label><input type="range" id="cRefrac" min="30" max="250" step="5"><span class="val" id="vRefrac"></span></div>
+        <div class="row"><label>gain</label><input type="range" id="cShakeGain" min="0" max="1.5" step="0.01"><span class="val" id="vShakeGain"></span></div>
+        <div class="row"><label>gyro assist</label><input type="range" id="cGyroAssist" min="0" max="0.03" step="0.001"><span class="val" id="vGyroAssist"></span></div>
+        <p class="hint">Roll left / flat / right selects cabasa&nbsp;(69) · shaker&nbsp;(82) · maracas&nbsp;(70) on MIDI channel 10.
+        Space bar fakes a shake for desktop testing.</p>
+      </fieldset>
+
+      <fieldset><legend>midi out</legend>
+        <div class="row"><label>web midi</label><select id="cMidiOut"><option value="">— none —</option></select></div>
+        <div class="row"><label>pads ch</label><input type="number" id="cChPad" min="1" max="16"></div>
+        <div class="row"><label>shaker ch</label><input type="number" id="cChShake" min="1" max="16"></div>
+        <div class="row"><label>send tilt CC</label><input type="checkbox" id="cSendCC"><span class="hint" style="margin:0">CC1=β CC74=γ CC11=shake</span></div>
+      </fieldset>
+
+      <fieldset><legend>backend (websocket)</legend>
+        <div class="row"><input type="text" id="cWs" placeholder="ws://192.168.1.20:8765" style="flex:1 1 200px"></div>
+        <div class="row"><button id="btnWs">connect</button><span class="pill"><i class="dot" id="dWs"></i><span id="tWs">offline</span></span><span class="pill" id="pPeers" hidden>peers <b id="nPeers">1</b></span></div>
+        <details><summary>wire protocol / bridge snippet</summary>
+<pre>client → server, one JSON object per message:
+{"v":1,"type":"hello","client":"a1b2c3","name":"sam"}
+{"v":1,"type":"note_on", "ch":1, "note":57,"vel":92,"client":"a1b2c3","t":1712.3}
+{"v":1,"type":"note_off","ch":1, "note":57,"client":"a1b2c3","t":1712.9}
+{"v":1,"type":"cc","ch":1,"cc":1,"val":64,"client":"a1b2c3","t":1713.0}
+server → client (optional): {"type":"peers","n":3}
+
+minimal python bridge (pip install websockets python-rtmidi):
+
+import asyncio, json, websockets, rtmidi
+
+out = rtmidi.MidiOut()
+out.open_virtual_port("phones")        # macOS / Linux
+# on Windows: install loopMIDI, then out.open_port(0)
+
+async def handler(ws):
+    async for msg in ws:
+        e = json.loads(msg)
+        ch = (e.get("ch", 1) - 1) &amp; 15
+        k = e.get("type")
+        if   k == "note_on":  out.send_message([0x90 | ch, e["note"], e["vel"]])
+        elif k == "note_off": out.send_message([0x80 | ch, e["note"], 0])
+        elif k == "cc":       out.send_message([0xB0 | ch, e["cc"], e["val"]])
+        elif k == "panic":
+            for c in range(16): out.send_message([0xB0 | c, 123, 0])
+
+async def main():
+    async with websockets.serve(handler, "0.0.0.0", 8765):
+        await asyncio.Future()
+
+asyncio.run(main())</pre>
+        </details>
+      </fieldset>
+
+      <fieldset><legend>event log</legend>
+        <div id="log"></div>
+        <div class="row"><button id="btnClearLog" class="ghost">clear</button><button id="btnReset" class="ghost">reset settings</button></div>
+      </fieldset>
+
+      <p class="hint" id="diag"></p>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ============================================================================
+   sensor → midi — proof of concept
+   phone gyro/accel → shaker hits, multitouch canvas → melodic notes.
+   local sound via WebAudioFont (with a built-in fallback synth),
+   plus optional WebMIDI and WebSocket output for a DAW bridge.
+   ========================================================================== */
+'use strict';
+
+const $ = id => document.getElementById(id);
+const clamp = (v,a,b) => v<a?a:(v>b?b:v);
+const lerp = (a,b,t) => a+(b-a)*t;
+const now = () => performance.now();
+
+/* ---------------------------------------------------------------- config -- */
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const SCALES = {
+  'Minor Pentatonic':[0,3,5,7,10],
+  'Major Pentatonic':[0,2,4,7,9],
+  'Blues':[0,3,5,6,7,10],
+  'Major':[0,2,4,5,7,9,11],
+  'Natural Minor':[0,2,3,5,7,8,10],
+  'Dorian':[0,2,3,5,7,9,10],
+  'Mixolydian':[0,2,4,5,7,9,10],
+  'Phrygian':[0,1,3,5,7,8,10],
+  'Whole Tone':[0,2,4,6,8,10],
+  'Chromatic':[0,1,2,3,4,5,6,7,8,9,10,11],
+};
+const INSTRUMENTS = [
+  [12,'Marimba'],[108,'Kalimba'],[11,'Vibraphone'],[13,'Xylophone'],[9,'Glockenspiel'],
+  [0,'Grand Piano'],[4,'Electric Piano'],[24,'Nylon Guitar'],[25,'Steel Guitar'],[33,'Finger Bass'],
+  [46,'Harp'],[48,'Strings'],[52,'Choir'],[73,'Flute'],[80,'Square Lead'],
+  [88,'New Age Pad'],[91,'Choir Pad'],[98,'Crystal'],[104,'Sitar'],[114,'Steel Drums'],
+];
+const DEFAULTS = {
+  name:'player', instrument:12,
+  volume:0.8, reverb:0.25, hold:false, localAudio:true,
+  scale:'Minor Pentatonic', rootPc:9, baseOct:3, cols:4, rows:5,
+  velMode:'pady', fixedVel:100, tiltVel:true, slideRetrig:true,
+  shakeOn:true, thresh:3.0, refrac:70, shakeGain:0.9, gyroAssist:0.008,
+  chPad:1, chShake:10, sendCC:true,
+  wsUrl:'', midiOutId:'',
+};
+const cfg = Object.assign({}, DEFAULTS);
+try { Object.assign(cfg, JSON.parse(localStorage.getItem('s2m.cfg')||'{}')); } catch(e){}
+const saveCfg = () => { try{ localStorage.setItem('s2m.cfg', JSON.stringify(cfg)); }catch(e){} };
+
+let clientId = localStorage.getItem('s2m.id');
+if (!clientId) { clientId = Math.random().toString(36).slice(2,8); try{localStorage.setItem('s2m.id',clientId);}catch(e){} }
+
+/* ------------------------------------------------------------------- log -- */
+const logLines = [];
+function log(s){
+  logLines.push(((now()/1000).toFixed(2)).padStart(7)+'  '+s);
+  if (logLines.length>200) logLines.shift();
+  logDirty = true;
+}
+let logDirty = false;
+function flushLog(){
+  if(!logDirty || $('sheet').hidden) return;
+  logDirty = false;
+  const el = $('log');
+  el.textContent = logLines.slice(-60).join('\n');
+  el.scrollTop = el.scrollHeight;
+}
+
+/* ============================================================== AUDIO ==== */
+const A = { ctx:null, master:null, wet:null, dry:null, comp:null, noise:null, ready:false };
+const WAF = { player:null, preset:null, loading:false, program:null, failed:false };
+
+function ensureAudio(){
+  if (A.ctx) { if (A.ctx.state!=='running') A.ctx.resume(); return A.ctx; }
+  const Ctor = window.AudioContext || window.webkitAudioContext;
+  const ctx = A.ctx = new Ctor({ latencyHint:'interactive' });
+
+  A.comp = ctx.createDynamicsCompressor();
+  A.comp.threshold.value = -10; A.comp.knee.value = 12; A.comp.ratio.value = 6;
+  A.comp.attack.value = 0.004; A.comp.release.value = 0.18;
+  A.comp.connect(ctx.destination);
+
+  A.master = ctx.createGain(); A.master.gain.value = cfg.volume; A.master.connect(A.comp);
+  A.dry = ctx.createGain(); A.dry.gain.value = 1; A.dry.connect(A.master);
+
+  // small generated plate-ish reverb so marimba/kalimba don't sound dry
+  const conv = ctx.createConvolver();
+  const secs = 1.6, len = Math.floor(ctx.sampleRate*secs);
+  const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let c=0;c<2;c++){
+    const d = ir.getChannelData(c);
+    for (let i=0;i<len;i++){
+      const t = i/len;
+      d[i] = (Math.random()*2-1) * Math.pow(1-t, 2.6) * (i<ctx.sampleRate*0.01 ? t*100 : 1);
+    }
+  }
+  conv.buffer = ir;
+  A.wet = ctx.createGain(); A.wet.gain.value = cfg.reverb;
+  A.wet.connect(conv); conv.connect(A.master);
+
+  // 2 s of noise, reused for every shaker hit
+  const nlen = Math.floor(ctx.sampleRate*2);
+  A.noise = ctx.createBuffer(1, nlen, ctx.sampleRate);
+  const nd = A.noise.getChannelData(0);
+  for (let i=0;i<nlen;i++) nd[i] = Math.random()*2-1;
+
+  A.ready = true;
+  ctx.resume();
+  return ctx;
+}
+
+/* --- WebAudioFont (loaded from CDN; falls back to a synth if unavailable) - */
+function loadWafScript(){
+  return new Promise((res,rej)=>{
+    if (window.WebAudioFontPlayer) return res();
+    const s = document.createElement('script');
+    s.src = 'https://surikov.github.io/webaudiofont/npm/dist/WebAudioFontPlayer.js';
+    s.async = true;
+    s.onload = () => res();
+    s.onerror = () => rej(new Error('script blocked'));
+    document.head.appendChild(s);
+    setTimeout(()=>rej(new Error('timeout')), 10000);
+  });
+}
+
+async function initWaf(){
+  try{
+    await loadWafScript();
+    WAF.player = new window.WebAudioFontPlayer();
+    await loadInstrument(cfg.instrument);
+  }catch(err){
+    WAF.failed = true; WAF.player = null;
+    log('webaudiofont unavailable ('+err.message+') → fallback synth');
+    status('dOut','warn','synth');
+  }
+}
+
+// instrumentInfo() indexes the soundfont key list, not GM programs — and the first
+// match for a program is the tiny "Aspirin" bank, so prefer better-sounding banks.
+const BANK_PREF = ['FluidR3_GM','JCLive','GeneralUserGS','SBLive','Chaos','Aspirin'];
+function instrumentIndex(program){
+  const keys = WAF.player.loader.instrumentKeys();
+  const p3 = String(program).padStart(3,'0');
+  const cand = [];
+  for (let i=0;i<keys.length;i++){
+    if (keys[i].substring(0,3)===p3 && keys[i].charAt(3)==='0') cand.push([i,keys[i]]);
+  }
+  if (!cand.length) return WAF.player.loader.findInstrument(program);
+  for (const bank of BANK_PREF){
+    const hit = cand.find(c => c[1].indexOf(bank) >= 0);
+    if (hit) return hit[0];
+  }
+  return cand[0][0];
+}
+
+async function loadInstrument(program){
+  if (!WAF.player) return;
+  const info = WAF.player.loader.instrumentInfo(instrumentIndex(program));
+  WAF.loading = true; status('dOut','warn','loading');
+  if (!window[info.variable]){
+    WAF.player.loader.startLoad(A.ctx, info.url, info.variable);
+    await new Promise(r => WAF.player.loader.waitLoad(r));
+  }
+  WAF.preset = window[info.variable] || null;
+  WAF.program = program; WAF.loading = false;
+  const short = (info.title||('gm '+program)).split(':')[0];
+  status('dOut', WAF.preset?'ok':'warn', WAF.preset ? short : 'synth');
+  log('instrument '+program+' '+short+' '+(WAF.preset?'ok':'FAILED'));
+}
+
+/* --- one melodic voice ---------------------------------------------------- */
+function startVoice(midi, vel){
+  if (!cfg.localAudio || !A.ready) return null;
+  const ctx = A.ctx, t = ctx.currentTime, v = clamp(vel/127,0,1);
+  const g = ctx.createGain(); g.gain.value = 1;
+  g.connect(A.dry); g.connect(A.wet);
+
+  if (WAF.player && WAF.preset){
+    const env = WAF.player.queueWaveTable(ctx, g, WAF.preset, t, midi, 8, 0.5*v*v + 0.12*v);
+    return { g, env, t };
+  }
+  // fallback: detuned triangle + sine bell
+  const f = 440*Math.pow(2,(midi-69)/12);
+  const o1 = ctx.createOscillator(); o1.type='triangle'; o1.frequency.value = f;
+  const o2 = ctx.createOscillator(); o2.type='sine'; o2.frequency.value = f*2.004;
+  const lp = ctx.createBiquadFilter(); lp.type='lowpass';
+  lp.frequency.value = clamp(f*6 + 1800*v, 300, 12000); lp.Q.value = 0.6;
+  const eg = ctx.createGain(); eg.gain.value = 0;
+  const eg2 = ctx.createGain(); eg2.gain.value = 0.22;
+  o1.connect(eg); o2.connect(eg2); eg2.connect(eg); eg.connect(lp); lp.connect(g);
+  eg.gain.setValueAtTime(0,t);
+  eg.gain.linearRampToValueAtTime(0.32*v+0.02, t+0.006);
+  eg.gain.exponentialRampToValueAtTime(0.0001, t+2.6);
+  o1.start(t); o2.start(t); o1.stop(t+3); o2.stop(t+3);
+  return { g, eg, osc:[o1,o2], t };
+}
+function releaseVoice(voice, immediate){
+  if (!voice) return;
+  const ctx = A.ctx, t = ctx.currentTime;
+  const rel = immediate ? 0.03 : 0.12;
+  try{
+    voice.g.gain.cancelScheduledValues(t);
+    voice.g.gain.setValueAtTime(voice.g.gain.value, t);
+    voice.g.gain.linearRampToValueAtTime(0, t+rel);
+  }catch(e){}
+  setTimeout(()=>{
+    try{ if (voice.env) voice.env.cancel(); }catch(e){}
+    try{ voice.g.disconnect(); }catch(e){}
+  }, (rel+0.05)*1000);
+}
+
+/* --- shaker: filtered noise burst ---------------------------------------- */
+const SHAKERS = {
+  cabasa : { note:69, band:6800, q:1.1, dec:0.055, hp:2200, name:'cabasa'  },
+  shaker : { note:82, band:5200, q:1.0, dec:0.075, hp:1500, name:'shaker'  },
+  maracas: { note:70, band:3900, q:1.5, dec:0.045, hp:1100, name:'maracas' },
+};
+function shakerVoiceFor(gamma){
+  if (gamma < -25) return SHAKERS.cabasa;
+  if (gamma >  25) return SHAKERS.maracas;
+  return SHAKERS.shaker;
+}
+function shakerHit(vel, kind, tiltBright){
+  if (!cfg.localAudio || !A.ready) return;
+  const ctx = A.ctx, t = ctx.currentTime, v = clamp(vel/127,0,1);
+  const src = ctx.createBufferSource();
+  src.buffer = A.noise;
+  src.playbackRate.value = 0.9 + Math.random()*0.25;
+  const off = Math.random()*1.5;
+
+  const hp = ctx.createBiquadFilter(); hp.type='highpass'; hp.frequency.value = kind.hp;
+  const bp = ctx.createBiquadFilter(); bp.type='bandpass';
+  bp.frequency.value = kind.band * (0.8 + 0.5*tiltBright); bp.Q.value = kind.q;
+  const body = ctx.createBiquadFilter(); body.type='peaking';
+  body.frequency.value = 900; body.gain.value = 4; body.Q.value = 0.9;
+
+  const g = ctx.createGain();
+  const amp = (0.22 + 0.5*v*v) * cfg.shakeGain;
+  const dec = kind.dec * (0.75 + 0.6*v);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(amp, t+0.0035);
+  g.gain.exponentialRampToValueAtTime(0.0001, t+0.004+dec);
+
+  src.connect(hp); hp.connect(bp); bp.connect(body); body.connect(g);
+  g.connect(A.dry); g.connect(A.wet);
+  src.start(t, off, dec+0.1);
+  src.stop(t+dec+0.12);
+  setTimeout(()=>{ try{g.disconnect();}catch(e){} }, (dec+0.3)*1000);
+}
+
+/* ============================================================ MIDI OUT === */
+const MIDI = { access:null, out:null };
+async function initMidi(){
+  if (!navigator.requestMIDIAccess) { log('WebMIDI not supported in this browser'); return; }
+  try{
+    MIDI.access = await navigator.requestMIDIAccess({ sysex:false });
+    MIDI.access.onstatechange = refreshMidiOuts;
+    refreshMidiOuts();
+    log('WebMIDI ready');
+  }catch(e){ log('WebMIDI denied: '+e.message); }
+}
+function refreshMidiOuts(){
+  const sel = $('cMidiOut');
+  const cur = cfg.midiOutId;
+  sel.innerHTML = '<option value="">— none —</option>';
+  if (!MIDI.access) return;
+  MIDI.access.outputs.forEach(o=>{
+    const opt = document.createElement('option');
+    opt.value = o.id; opt.textContent = o.name;
+    sel.appendChild(opt);
+  });
+  sel.value = cur || '';
+  MIDI.out = cur ? (MIDI.access.outputs.get(cur) || null) : null;
+}
+function midiSend(bytes){ if (MIDI.out) { try{ MIDI.out.send(bytes); }catch(e){} } }
+
+/* ============================================================ WEBSOCKET == */
+const WS = { sock:null, want:false, retry:0, timer:null };
+function wsStatus(cls, txt){ status('dWs', cls, txt); }
+function wsConnect(){
+  const url = ($('cWs').value||'').trim();
+  cfg.wsUrl = url; saveCfg();
+  if (!url) { wsDisconnect(); return; }
+  WS.want = true;
+  wsOpen();
+}
+function wsOpen(){
+  if (WS.sock || !WS.want || !cfg.wsUrl) return;
+  wsStatus('warn','connecting');
+  let s;
+  try { s = new WebSocket(cfg.wsUrl); }
+  catch(e){ wsStatus('bad','bad url'); log('ws error '+e.message); WS.want=false; $('btnWs').textContent='connect'; return; }
+  WS.sock = s;
+  s.onopen = ()=>{
+    WS.retry = 0; wsStatus('ok','online'); $('btnWs').textContent='disconnect';
+    log('ws open '+cfg.wsUrl);
+    wsSend({type:'hello', client:clientId, name:cfg.name});
+  };
+  s.onclose = ()=>{
+    WS.sock = null; $('pPeers').hidden = true;
+    if (WS.want){
+      WS.retry++;
+      const d = Math.min(8000, 500*Math.pow(1.7, WS.retry));
+      wsStatus('bad','retry '+Math.round(d/100)/10+'s');
+      clearTimeout(WS.timer); WS.timer = setTimeout(wsOpen, d);
+    } else { wsStatus('','offline'); $('btnWs').textContent='connect'; }
+  };
+  s.onerror = ()=>{ log('ws error'); };
+  s.onmessage = ev=>{
+    try{
+      const m = JSON.parse(ev.data);
+      if (m.type==='peers'){ $('pPeers').hidden=false; $('nPeers').textContent = m.n; }
+    }catch(e){}
+  };
+}
+function wsDisconnect(){
+  WS.want = false; clearTimeout(WS.timer);
+  if (WS.sock){ try{WS.sock.close();}catch(e){} WS.sock=null; }
+  wsStatus('','offline'); $('btnWs').textContent='connect';
+}
+function wsSend(obj){
+  if (!WS.sock || WS.sock.readyState!==1) return;
+  obj.v = 1; obj.client = clientId; obj.name = cfg.name;
+  if (obj.t===undefined) obj.t = Math.round(now())/1000;
+  try{ WS.sock.send(JSON.stringify(obj)); }catch(e){}
+}
+
+/* --- unified note plumbing ------------------------------------------------ */
+function noteOn(ch, note, vel){
+  midiSend([0x90 | ((ch-1)&15), note & 127, clamp(vel,1,127)|0]);
+  wsSend({type:'note_on', ch, note, vel:clamp(vel,1,127)|0});
+}
+function noteOff(ch, note){
+  midiSend([0x80 | ((ch-1)&15), note & 127, 0]);
+  wsSend({type:'note_off', ch, note});
+}
+function ccOut(ch, cc, val){
+  midiSend([0xB0 | ((ch-1)&15), cc & 127, clamp(val,0,127)|0]);
+  wsSend({type:'cc', ch, cc, val:clamp(val,0,127)|0});
+}
+function panic(){
+  for (const [id,t] of touches){ releaseVoice(t.voice, true); noteOff(cfg.chPad, t.note); }
+  touches.clear();
+  for (let ch=1; ch<=16; ch++){ midiSend([0xB0|((ch-1)&15),123,0]); }
+  wsSend({type:'panic'});
+  log('panic — all notes off');
+}
+
+/* ============================================================== SENSORS == */
+const S = {
+  alpha:0, beta:0, gamma:0, haveOrient:false,
+  ax:0, ay:0, az:0, gx:0, gy:0, gz:0,     // linear accel / gravity estimate
+  mag:0, sig:0, rot:0, energy:0, peak:0,
+  hits:0, lastHit:0, lastHitVel:0, hitFlash:0, kind:'shaker',
+  hz:0, hzCount:0, hzT:0, lastEvent:0, haveMotion:false,
+  s1:0, s2:0,                              // smoothing history for peak detect
+  scope:new Float32Array(320), scopeHits:new Float32Array(320), scopeI:0,
+};
+
+function onOrient(e){
+  if (e.alpha===null && e.beta===null && e.gamma===null) return;
+  S.haveOrient = true;
+  S.alpha = e.alpha||0; S.beta = e.beta||0; S.gamma = e.gamma||0;
+  S.lastEvent = now();
+}
+
+function onMotion(e){
+  const t = now();
+  S.lastEvent = t; S.haveMotion = true;
+  S.hzCount++;
+  if (t - S.hzT > 500){ S.hz = Math.round(S.hzCount*1000/(t-S.hzT)); S.hzCount=0; S.hzT=t; }
+
+  const ai = e.accelerationIncludingGravity || e.acceleration;
+  if (ai && ai.x!==null){
+    // low-pass to track gravity, subtract to get the shaking part
+    const a = 0.86;
+    S.gx = a*S.gx + (1-a)*(ai.x||0);
+    S.gy = a*S.gy + (1-a)*(ai.y||0);
+    S.gz = a*S.gz + (1-a)*(ai.z||0);
+    S.ax = (ai.x||0) - S.gx; S.ay = (ai.y||0) - S.gy; S.az = (ai.z||0) - S.gz;
+    S.mag = Math.hypot(S.ax, S.ay, S.az);
+  }
+  const rr = e.rotationRate;
+  if (rr) S.rot = Math.hypot(rr.alpha||0, rr.beta||0, rr.gamma||0);
+
+  // if deviceorientation is missing, derive tilt from gravity
+  if (!S.haveOrient){
+    S.beta  = clamp(Math.atan2(-S.gy, Math.hypot(S.gx,S.gz))*180/Math.PI, -90, 90);
+    S.gamma = clamp(Math.atan2( S.gx, Math.hypot(S.gy,S.gz))*180/Math.PI, -90, 90);
+  }
+
+  const sig = S.mag + cfg.gyroAssist*S.rot;
+  S.sig = sig;
+  S.energy = Math.max(sig, S.energy*0.90);
+  S.peak = Math.max(S.peak*0.985, S.energy);
+
+  // peak-pick the smoothed signal: each direction reversal of a shake = one hit
+  const sm = S.s1*0.55 + sig*0.45;
+  if (cfg.shakeOn && S.s1 > cfg.thresh && S.s1 >= S.s2 && S.s1 > sm && t - S.lastHit > cfg.refrac){
+    fireShake(S.s1, t);
+  }
+  S.s2 = S.s1; S.s1 = sm;
+
+  pushScope(sig);
+  maybeSendTiltCC(t);
+}
+
+function pushScope(v){
+  S.scope[S.scopeI] = v;
+  S.scopeHits[S.scopeI] = 0;
+  S.scopeI = (S.scopeI+1) % S.scope.length;
+}
+function markScopeHit(v){
+  const i = (S.scopeI - 1 + S.scope.length) % S.scope.length;
+  S.scopeHits[i] = v;
+}
+
+function fireShake(amp, t){
+  S.lastHit = t; S.hits++;
+  const over = (amp - cfg.thresh) / (cfg.thresh*2.4);
+  const vel = clamp(Math.round(38 + 89*clamp(Math.sqrt(clamp(over,0,1.6)),0,1)), 1, 127);
+  const kind = shakerVoiceFor(S.gamma);
+  S.kind = kind.name; S.lastHitVel = vel; S.hitFlash = 1;
+  markScopeHit(vel/127);
+  const bright = clamp((S.beta+60)/120, 0, 1);
+  shakerHit(vel, kind, bright);
+  noteOn(cfg.chShake, kind.note, vel);
+  setTimeout(()=>noteOff(cfg.chShake, kind.note), 40);
+  if (S.hits % 8 === 1) log('shake '+kind.name+' vel '+vel+' amp '+amp.toFixed(1));
+}
+
+/* tilt → CC, throttled */
+let ccLast = {b:-1,g:-1,e:-1,t:0};
+function maybeSendTiltCC(t){
+  if (!cfg.sendCC) return;
+  if (t - ccLast.t < 45) return;
+  ccLast.t = t;
+  const b = clamp(Math.round((S.beta+90)/180*127),0,127);
+  const g = clamp(Math.round((S.gamma+90)/180*127),0,127);
+  const e = clamp(Math.round(S.energy/12*127),0,127);
+  if (Math.abs(b-ccLast.b)>0){ ccLast.b=b; ccOut(cfg.chPad,1,b); }
+  if (Math.abs(g-ccLast.g)>0){ ccLast.g=g; ccOut(cfg.chPad,74,g); }
+  if (Math.abs(e-ccLast.e)>1){ ccLast.e=e; ccOut(cfg.chPad,11,e); }
+}
+
+async function startSensors(){
+  // iOS 13+: both requests must be kicked off inside the user gesture, so start
+  // them together before awaiting anything.
+  const ask = Ev => (typeof Ev!=='undefined' && typeof Ev.requestPermission==='function')
+    ? Ev.requestPermission().catch(e=>'error:'+e.name) : Promise.resolve('n/a');
+  const pMotion = ask(window.DeviceMotionEvent);
+  const pOrient = ask(window.DeviceOrientationEvent);
+  const [rM, rO] = await Promise.all([pMotion, pOrient]);
+  log('permissions — motion: '+rM+', orientation: '+rO);
+  const granted = (rM === 'granted' || rM === 'n/a');
+
+  if (!granted){ status('dSens','bad','denied'); return; }
+
+  window.addEventListener('devicemotion', onMotion, {passive:true});
+  window.addEventListener('deviceorientation', onOrient, {passive:true});
+  status('dSens','warn','waiting');
+  setTimeout(()=>{
+    if (S.lastEvent === 0){
+      status('dSens','bad','no data');
+      $('diag').textContent = 'No sensor events arrived. Motion sensors need a secure context — ' +
+        'open this page over https:// (or http://localhost). A desktop browser has no sensors; use the space bar to test shakes.';
+      log('no sensor events — needs https / real device?');
+    } else {
+      status('dSens','ok','live');
+    }
+  }, 1600);
+}
+
+/* ============================================================ PAD CANVAS = */
+const padCv = $('padCv'), padCtx = padCv.getContext('2d');
+const touches = new Map();          // pointerId → {note, pad, x, y, vel, voice}
+let padGlow = new Float32Array(64);
+const ripples = [];
+
+function scaleNotes(){ return SCALES[cfg.scale] || SCALES['Minor Pentatonic']; }
+function noteForPad(idx){
+  const sc = scaleNotes();
+  const oct = Math.floor(idx / sc.length);
+  return clamp(12*(cfg.baseOct+1) + cfg.rootPc + 12*oct + sc[idx % sc.length], 0, 127);
+}
+function padLabel(idx){
+  const n = noteForPad(idx);
+  return NOTE_NAMES[n%12] + (Math.floor(n/12)-1);
+}
+function padGeom(){
+  const dpr = Math.min(2, window.devicePixelRatio||1);
+  const W = padCv.width, H = padCv.height;
+  const gap = 5*dpr, pad = 5*dpr;
+  const cw = (W - pad*2 - gap*(cfg.cols-1)) / cfg.cols;
+  const chh = (H - pad*2 - gap*(cfg.rows-1)) / cfg.rows;
+  return {W,H,gap,pad,cw,ch:chh,dpr};
+}
+function padRect(idx, g){
+  const c = idx % cfg.cols, r = Math.floor(idx / cfg.cols);
+  const rowFromBottom = cfg.rows-1-r;
+  return { x: g.pad + c*(g.cw+g.gap), y: g.pad + rowFromBottom*(g.ch+g.gap), w:g.cw, h:g.ch };
+}
+function padAt(px, py, g){
+  for (let i=0;i<cfg.cols*cfg.rows;i++){
+    const r = padRect(i,g);
+    if (px>=r.x-g.gap/2 && px<=r.x+r.w+g.gap/2 && py>=r.y-g.gap/2 && py<=r.y+r.h+g.gap/2) return i;
+  }
+  return -1;
+}
+
+function velocityFor(e, pad, g){
+  let v;
+  switch (cfg.velMode){
+    case 'fixed': v = cfg.fixedVel/127; break;
+    case 'pressure': {
+      const p = e.pressure;
+      v = (p>0 && Math.abs(p-0.5)>0.001) ? p : cfg.fixedVel/127;
+      break;
+    }
+    case 'size': {
+      const w = Math.max(e.width||0, e.height||0);
+      v = w>1 ? clamp((w-12)/40, 0.15, 1) : cfg.fixedVel/127;
+      break;
+    }
+    default: {  // pad Y — top of the pad is loudest
+      const r = padRect(pad, g);
+      const local = clamp((e.__py - r.y)/r.h, 0, 1);
+      v = 1 - local*0.72;
+    }
+  }
+  if (cfg.tiltVel) v *= clamp(0.55 + (S.beta+20)/110, 0.35, 1.15);
+  return clamp(Math.round(v*127), 1, 127);
+}
+
+function toCanvas(e){
+  const r = padCv.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio||1);
+  e.__px = (e.clientX - r.left)*dpr;
+  e.__py = (e.clientY - r.top )*dpr;
+}
+
+function padDown(e){
+  e.preventDefault();
+  ensureAudio();
+  const g = padGeom(); toCanvas(e);
+  const idx = padAt(e.__px, e.__py, g);
+  if (idx < 0) return;
+  const vel = velocityFor(e, idx, g);
+  const note = noteForPad(idx);
+  const voice = startVoice(note, vel);
+  noteOn(cfg.chPad, note, vel);
+  touches.set(e.pointerId, {pad:idx, note, vel, voice, x:e.__px, y:e.__py});
+  padGlow[idx] = 1;
+  ripples.push({x:e.__px, y:e.__py, t:now(), v:vel/127});
+  if (touches.size<=2) log('note on  '+padLabel(idx)+' ('+note+') vel '+vel);
+}
+function padMove(e){
+  const t = touches.get(e.pointerId);
+  if (!t) return;
+  e.preventDefault();
+  const g = padGeom(); toCanvas(e);
+  t.x = e.__px; t.y = e.__py;
+  const idx = padAt(e.__px, e.__py, g);
+  if (cfg.slideRetrig && idx>=0 && idx!==t.pad){
+    releaseVoice(t.voice, true); noteOff(cfg.chPad, t.note);
+    const note = noteForPad(idx), vel = t.vel;
+    t.pad = idx; t.note = note; t.voice = startVoice(note, vel);
+    noteOn(cfg.chPad, note, vel);
+    padGlow[idx] = 1;
+    ripples.push({x:e.__px, y:e.__py, t:now(), v:vel/127});
+  }
+}
+function padUp(e){
+  const t = touches.get(e.pointerId);
+  if (!t) return;
+  touches.delete(e.pointerId);
+  releaseVoice(t.voice, cfg.hold);
+  noteOff(cfg.chPad, t.note);
+}
+
+padCv.addEventListener('pointerdown', padDown);
+padCv.addEventListener('pointermove', padMove);
+padCv.addEventListener('pointerup', padUp);
+padCv.addEventListener('pointercancel', padUp);
+window.addEventListener('pointerup', padUp);
+window.addEventListener('pointercancel', padUp);
+padCv.addEventListener('contextmenu', e=>e.preventDefault());
+document.addEventListener('gesturestart', e=>e.preventDefault());
+document.addEventListener('touchmove', e=>{ if (e.target===padCv) e.preventDefault(); }, {passive:false});
+
+/* ================================================================ DRAW === */
+const tiltCv = $('tiltCv'), tiltCtx = tiltCv.getContext('2d');
+const scopeCv = $('scopeCv'), scopeCtx = scopeCv.getContext('2d');
+
+function fit(cv){
+  const r = cv.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio||1);
+  const w = Math.max(1, Math.round(r.width*dpr)), h = Math.max(1, Math.round(r.height*dpr));
+  if (cv.width!==w || cv.height!==h){ cv.width=w; cv.height=h; }
+  return dpr;
+}
+function rrect(c,x,y,w,h,r){
+  r = Math.min(r, w/2, h/2);
+  c.beginPath();
+  c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r);
+  c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath();
+}
+
+function drawTilt(){
+  const dpr = fit(tiltCv), c = tiltCtx, W = tiltCv.width, H = tiltCv.height;
+  c.clearRect(0,0,W,H);
+  const cx = W/2, cy = H/2 + 5*dpr, R = Math.min(W,H)/2 - 9*dpr;
+
+  // compass ring driven by alpha
+  c.save(); c.translate(cx,cy); c.rotate(-(S.alpha||0)*Math.PI/180);
+  c.strokeStyle = '#243049'; c.lineWidth = 1*dpr;
+  c.beginPath(); c.arc(0,0,R,0,Math.PI*2); c.stroke();
+  for (let i=0;i<12;i++){
+    const a = i*Math.PI/6, l = (i%3===0)?6*dpr:3*dpr;
+    c.beginPath(); c.moveTo(Math.sin(a)*R, -Math.cos(a)*R);
+    c.lineTo(Math.sin(a)*(R-l), -Math.cos(a)*(R-l)); c.stroke();
+  }
+  c.strokeStyle = '#ff5ab4'; c.lineWidth = 2*dpr;
+  c.beginPath(); c.moveTo(0,-R+2*dpr); c.lineTo(0,-R+9*dpr); c.stroke();
+  c.restore();
+
+  // inner bubble level: gamma = x, beta = y
+  c.strokeStyle = '#1b2436'; c.lineWidth = 1*dpr;
+  c.beginPath(); c.arc(cx,cy,R*0.62,0,Math.PI*2); c.stroke();
+  c.beginPath(); c.moveTo(cx-R*0.8,cy); c.lineTo(cx+R*0.8,cy);
+  c.moveTo(cx,cy-R*0.8); c.lineTo(cx,cy+R*0.8); c.stroke();
+
+  const bx = cx + clamp(S.gamma/50,-1,1)*R*0.78;
+  const by = cy + clamp(S.beta /50,-1,1)*R*0.78;
+  const grd = c.createRadialGradient(bx,by,0,bx,by,9*dpr);
+  grd.addColorStop(0,'#9beeff'); grd.addColorStop(1,'rgba(90,209,255,0)');
+  c.fillStyle = grd; c.beginPath(); c.arc(bx,by,9*dpr,0,Math.PI*2); c.fill();
+  c.fillStyle = '#5ad1ff'; c.beginPath(); c.arc(bx,by,3.4*dpr,0,Math.PI*2); c.fill();
+
+  // shaker-kind label from roll
+  c.font = (8.5*dpr)+'px ui-sans-serif,system-ui,sans-serif';
+  c.textAlign='center'; c.fillStyle='#8b97ad';
+  c.fillText(S.kind, cx, H-2*dpr);
+}
+
+function drawScope(dt){
+  const dpr = fit(scopeCv), c = scopeCtx, W = scopeCv.width, H = scopeCv.height;
+  c.clearRect(0,0,W,H);
+  const n = S.scope.length, top = 13*dpr, bh = H - top - 2*dpr;
+  const maxV = Math.max(6, cfg.thresh*2.2, S.peak*1.05);
+  const sx = W/n;
+
+  // threshold line
+  const ty = top + bh*(1 - clamp(cfg.thresh/maxV,0,1));
+  c.strokeStyle = 'rgba(251,191,36,.55)'; c.setLineDash([4*dpr,4*dpr]); c.lineWidth = 1*dpr;
+  c.beginPath(); c.moveTo(0,ty); c.lineTo(W,ty); c.stroke(); c.setLineDash([]);
+
+  // rolling energy area
+  c.beginPath(); c.moveTo(0, top+bh);
+  for (let i=0;i<n;i++){
+    const v = S.scope[(S.scopeI+i)%n];
+    c.lineTo(i*sx, top + bh*(1-clamp(v/maxV,0,1)));
+  }
+  c.lineTo(W, top+bh); c.closePath();
+  const g = c.createLinearGradient(0,top,0,top+bh);
+  g.addColorStop(0,'rgba(90,209,255,.55)'); g.addColorStop(1,'rgba(90,209,255,.03)');
+  c.fillStyle = g; c.fill();
+  c.strokeStyle = '#5ad1ff'; c.lineWidth = 1.2*dpr;
+  c.beginPath();
+  for (let i=0;i<n;i++){
+    const v = S.scope[(S.scopeI+i)%n];
+    const y = top + bh*(1-clamp(v/maxV,0,1));
+    i?c.lineTo(i*sx,y):c.moveTo(i*sx,y);
+  }
+  c.stroke();
+
+  // hit markers
+  for (let i=0;i<n;i++){
+    const hv = S.scopeHits[(S.scopeI+i)%n];
+    if (!hv) continue;
+    c.strokeStyle = 'rgba(255,90,180,'+(0.35+0.6*hv)+')'; c.lineWidth = 1.5*dpr;
+    c.beginPath(); c.moveTo(i*sx, top); c.lineTo(i*sx, top+bh); c.stroke();
+  }
+
+  // hit flash blob (right side)
+  S.hitFlash = Math.max(0, S.hitFlash - dt*3.2);
+  if (S.hitFlash>0){
+    const r = (6 + 22*S.hitFlash*(0.4+0.6*S.lastHitVel/127))*dpr;
+    const cx = W-16*dpr, cy = top+bh/2;
+    c.fillStyle = 'rgba(255,90,180,'+(0.55*S.hitFlash)+')';
+    c.beginPath(); c.arc(cx,cy,r,0,Math.PI*2); c.fill();
+  }
+
+  // live bar for current energy
+  const eh = bh*clamp(S.energy/maxV,0,1);
+  c.fillStyle = '#ff5ab4';
+  c.fillRect(W-4*dpr, top+bh-eh, 3*dpr, eh);
+}
+
+function drawPads(dt){
+  const dpr = fit(padCv), c = padCtx, g = padGeom();
+  const total = cfg.cols*cfg.rows;
+  if (padGlow.length < total) padGlow = new Float32Array(total);
+  c.clearRect(0,0,g.W,g.H);
+
+  const held = new Set(); for (const t of touches.values()) held.add(t.pad);
+
+  for (let i=0;i<total;i++){
+    const r = padRect(i,g);
+    const note = noteForPad(i);
+    const isRoot = (note % 12) === cfg.rootPc;
+    if (held.has(i)) padGlow[i] = 1; else padGlow[i] = Math.max(0, padGlow[i] - dt*2.6);
+    const gl = padGlow[i];
+    const row = Math.floor(i/cfg.cols);
+    const hue = 190 + (row/Math.max(1,cfg.rows-1))*120;
+
+    rrect(c, r.x, r.y, r.w, r.h, 10*dpr);
+    const grad = c.createLinearGradient(r.x, r.y, r.x, r.y+r.h);
+    grad.addColorStop(0, 'hsla('+hue+',55%,'+(16+34*gl)+'%,'+(0.95)+')');
+    grad.addColorStop(1, 'hsla('+hue+',55%,'+(9+22*gl)+'%,'+(0.95)+')');
+    c.fillStyle = grad; c.fill();
+    c.lineWidth = (isRoot?1.8:1)*dpr;
+    c.strokeStyle = gl>0.02 ? 'hsla('+hue+',95%,'+(60+25*gl)+'%,'+(0.35+0.65*gl)+')'
+                            : (isRoot ? 'rgba(90,209,255,.45)' : 'rgba(255,255,255,.09)');
+    c.stroke();
+    if (gl>0.02){
+      c.save(); c.shadowColor = 'hsla('+hue+',95%,65%,'+(0.7*gl)+')'; c.shadowBlur = 18*dpr*gl;
+      c.stroke(); c.restore();
+    }
+
+    c.font = (11*dpr)+'px ui-sans-serif,system-ui,sans-serif';
+    c.textAlign='left'; c.textBaseline='top';
+    c.fillStyle = 'rgba(232,237,247,'+(0.35+0.6*gl)+')';
+    c.fillText(padLabel(i), r.x+7*dpr, r.y+6*dpr);
+  }
+
+  // ripples
+  const T = now();
+  for (let i=ripples.length-1;i>=0;i--){
+    const rp = ripples[i];
+    const k = (T-rp.t)/430;
+    if (k>=1){ ripples.splice(i,1); continue; }
+    const rad = (10 + 62*k*(0.5+rp.v))*dpr;
+    c.strokeStyle = 'rgba(255,255,255,'+(0.32*(1-k))+')';
+    c.lineWidth = 2*dpr*(1-k);
+    c.beginPath(); c.arc(rp.x, rp.y, rad, 0, Math.PI*2); c.stroke();
+  }
+  // finger dots
+  for (const t of touches.values()){
+    c.fillStyle = 'rgba(255,255,255,.14)';
+    c.beginPath(); c.arc(t.x, t.y, 26*dpr, 0, Math.PI*2); c.fill();
+  }
+}
+
+let lastFrame = now(), numT = 0;
+function frame(){
+  const t = now(), dt = Math.min(0.1, (t-lastFrame)/1000); lastFrame = t;
+  // decay energy visually even when no sensor events arrive
+  S.energy *= Math.pow(0.05, dt);
+  if (t - S.hzT > 1200){ S.hz = 0; S.hzT = t; S.hzCount = 0; }
+  drawTilt(); drawScope(dt); drawPads(dt);
+  if (t - numT > 120){
+    numT = t;
+    $('nA').textContent = Math.round(S.alpha)+'°';
+    $('nB').textContent = Math.round(S.beta)+'°';
+    $('nG').textContent = Math.round(S.gamma)+'°';
+    $('nMag').textContent = S.mag.toFixed(1);
+    $('nRot').textContent = Math.round(S.rot);
+    $('nHits').textContent = S.hits;
+    $('nHz').textContent = S.hz;
+    flushLog();
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ================================================================== UI === */
+function status(dotId, cls, txt){
+  const d = $(dotId); if (d) d.className = 'dot'+(cls?' '+cls:'');
+  const map = {dSens:'tSens', dOut:'tOut', dWs:'tWs'};
+  const t = $(map[dotId]); if (t && txt!==undefined) t.textContent = txt;
+}
+
+function bind(){
+  // selects
+  const inst = $('cInst');
+  INSTRUMENTS.forEach(([p,n])=>{ const o=document.createElement('option'); o.value=p; o.textContent=n; inst.appendChild(o); });
+  const sc = $('cScale');
+  Object.keys(SCALES).forEach(k=>{ const o=document.createElement('option'); o.value=k; o.textContent=k; sc.appendChild(o); });
+  const rt = $('cRoot');
+  NOTE_NAMES.forEach((n,i)=>{ const o=document.createElement('option'); o.value=i; o.textContent=n; rt.appendChild(o); });
+
+  const num = (id,v)=>{ const e=$(id); if(e) e.textContent=v; };
+  function reflect(){
+    $('cName').value = cfg.name;
+    $('cClient').textContent = clientId;
+    inst.value = cfg.instrument;
+    $('cVol').value = cfg.volume; num('vVol', Math.round(cfg.volume*100)+'%');
+    $('cRev').value = cfg.reverb; num('vRev', Math.round(cfg.reverb*100)+'%');
+    $('cHold').checked = cfg.hold;
+    $('cLocal').checked = cfg.localAudio;
+    sc.value = cfg.scale; rt.value = cfg.rootPc;
+    $('cOct').value = cfg.baseOct; num('vOct','C'+cfg.baseOct);
+    $('cCols').value = cfg.cols; num('vCols', cfg.cols);
+    $('cRows').value = cfg.rows; num('vRows', cfg.rows);
+    $('cVelMode').value = cfg.velMode;
+    $('cFixedVel').value = cfg.fixedVel; num('vFixedVel', cfg.fixedVel);
+    $('cTiltVel').checked = cfg.tiltVel;
+    $('cSlide').checked = cfg.slideRetrig;
+    $('cShake').checked = cfg.shakeOn;
+    $('cThresh').value = cfg.thresh; num('vThresh', cfg.thresh.toFixed(1));
+    $('cRefrac').value = cfg.refrac; num('vRefrac', cfg.refrac);
+    $('cShakeGain').value = cfg.shakeGain; num('vShakeGain', cfg.shakeGain.toFixed(2));
+    $('cGyroAssist').value = cfg.gyroAssist; num('vGyroAssist', cfg.gyroAssist.toFixed(3));
+    $('cChPad').value = cfg.chPad; $('cChShake').value = cfg.chShake;
+    $('cSendCC').checked = cfg.sendCC;
+    $('cWs').value = cfg.wsUrl;
+  }
+  reflect();
+
+  const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
+  const setNum = (id, key, fmt, after) => on(id,'input',e=>{
+    cfg[key] = parseFloat(e.target.value); saveCfg();
+    if (fmt) num(fmt.id, fmt.f(cfg[key]));
+    if (after) after();
+  });
+
+  on('cName','input',e=>{ cfg.name = e.target.value.slice(0,16)||'player'; saveCfg(); });
+  on('cInst','change',e=>{ cfg.instrument = parseInt(e.target.value,10); saveCfg(); ensureAudio(); loadInstrument(cfg.instrument); });
+  setNum('cVol','volume',{id:'vVol',f:v=>Math.round(v*100)+'%'},()=>{ if(A.master) A.master.gain.value = cfg.volume; });
+  setNum('cRev','reverb',{id:'vRev',f:v=>Math.round(v*100)+'%'},()=>{ if(A.wet) A.wet.gain.value = cfg.reverb; });
+  on('cHold','change',e=>{ cfg.hold=e.target.checked; saveCfg(); });
+  on('cLocal','change',e=>{ cfg.localAudio=e.target.checked; saveCfg(); });
+  on('cScale','change',e=>{ cfg.scale=e.target.value; saveCfg(); });
+  on('cRoot','change',e=>{ cfg.rootPc=parseInt(e.target.value,10); saveCfg(); });
+  setNum('cOct','baseOct',{id:'vOct',f:v=>'C'+v});
+  setNum('cCols','cols',{id:'vCols',f:v=>v});
+  setNum('cRows','rows',{id:'vRows',f:v=>v});
+  on('cVelMode','change',e=>{ cfg.velMode=e.target.value; saveCfg(); });
+  setNum('cFixedVel','fixedVel',{id:'vFixedVel',f:v=>v});
+  on('cTiltVel','change',e=>{ cfg.tiltVel=e.target.checked; saveCfg(); });
+  on('cSlide','change',e=>{ cfg.slideRetrig=e.target.checked; saveCfg(); });
+  on('cShake','change',e=>{ cfg.shakeOn=e.target.checked; saveCfg(); });
+  setNum('cThresh','thresh',{id:'vThresh',f:v=>v.toFixed(1)});
+  setNum('cRefrac','refrac',{id:'vRefrac',f:v=>v});
+  setNum('cShakeGain','shakeGain',{id:'vShakeGain',f:v=>v.toFixed(2)});
+  setNum('cGyroAssist','gyroAssist',{id:'vGyroAssist',f:v=>v.toFixed(3)});
+  on('cChPad','change',e=>{ cfg.chPad=clamp(parseInt(e.target.value,10)||1,1,16); e.target.value=cfg.chPad; saveCfg(); });
+  on('cChShake','change',e=>{ cfg.chShake=clamp(parseInt(e.target.value,10)||10,1,16); e.target.value=cfg.chShake; saveCfg(); });
+  on('cSendCC','change',e=>{ cfg.sendCC=e.target.checked; saveCfg(); });
+  on('cMidiOut','change',e=>{
+    cfg.midiOutId = e.target.value; saveCfg();
+    MIDI.out = (MIDI.access && cfg.midiOutId) ? (MIDI.access.outputs.get(cfg.midiOutId)||null) : null;
+    log('midi out: '+(MIDI.out?MIDI.out.name:'none'));
+  });
+  on('btnWs','click',()=>{ if (WS.want) wsDisconnect(); else wsConnect(); });
+  on('cWs','change',e=>{ cfg.wsUrl = e.target.value.trim(); saveCfg(); });
+
+  on('btnCfg','click',()=>{ $('sheet').hidden=false; logDirty=true; flushLog(); });
+  on('btnCfgClose','click',()=>{ $('sheet').hidden=true; });
+  $('sheet').addEventListener('pointerdown', e=>{ if (e.target===$('sheet')) $('sheet').hidden=true; });
+  on('btnPanic','click',panic);
+  on('btnClearLog','click',()=>{ logLines.length=0; logDirty=true; flushLog(); });
+  on('btnReset','click',()=>{ Object.assign(cfg, DEFAULTS); saveCfg(); reflect(); log('settings reset'); });
+  on('btnFull','click',()=>{
+    const d = document.documentElement;
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (d.requestFullscreen) d.requestFullscreen({navigationUI:'hide'}).catch(()=>{});
+  });
+
+  // desktop shake testing
+  window.addEventListener('keydown', e=>{
+    if (e.code==='Space'){ e.preventDefault(); S.rot = 220; fireShake(cfg.thresh*1.9, now()); pushScope(cfg.thresh*1.9); markScopeHit(0.8); }
+  });
+}
+
+async function start(){
+  $('overlay').style.display = 'none';
+  ensureAudio();
+  startSensors();                 // must stay inside the user gesture on iOS
+  status('dOut','warn','loading');
+  await initWaf();
+  if (!WAF.player) status('dOut','ok','synth');
+  initMidi();
+  if (cfg.wsUrl){ $('cWs').value = cfg.wsUrl; }
+  try{ if (navigator.wakeLock) await navigator.wakeLock.request('screen'); }catch(e){}
+  log('started · client '+clientId);
+}
+
+bind();
+$('btnStart').addEventListener('click', start);
+if (!window.isSecureContext){
+  $('startNote').innerHTML = '<b style="color:var(--warn)">Not a secure context.</b> ' +
+    'Phone motion sensors only work over <code>https://</code> or <code>http://localhost</code>. ' +
+    'Touch pads and audio will still work.';
+}
+document.addEventListener('visibilitychange', ()=>{ if (document.hidden) panic(); });
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
